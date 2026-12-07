@@ -24,4 +24,19 @@ def detect_incidents(metrics):
             "message": "Disk usage is above 90%"
         })
 
+    ec2_cpu = metrics.get("aws_ec2_cpu_utilization_percent")
+    if ec2_cpu is not None and ec2_cpu > 80:
+        incidents.append({
+            "type": "HIGH_EC2_CPU_USAGE",
+            "severity": "WARNING",
+            "message": "AWS EC2 CPU utilization is above 80%",
+        })
+
+    if metrics.get("aws_ec2_status_check_failed") == 1:
+        incidents.append({
+            "type": "EC2_STATUS_CHECK_FAILED",
+            "severity": "CRITICAL",
+            "message": "AWS EC2 instance status checks are failing.",
+        })
+
     return incidents
