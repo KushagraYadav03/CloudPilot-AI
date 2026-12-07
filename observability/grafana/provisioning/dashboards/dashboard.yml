@@ -1,0 +1,12 @@
+
+apiVersion: 1
+
+providers:
+  - name: CloudPilot Dashboards
+    orgId: 1
+    folder: CloudPilot AI
+    type: file
+    disableDeletion: true
+    editable: true
+    options:
+      path: /var/lib/grafana/dashboards

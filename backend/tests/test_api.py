@@ -159,6 +159,7 @@ def test_investigation_collects_context_and_saves_proposals(
     class FakeModels:
         def generate_content(self, **kwargs):
             captured_prompt["contents"] = kwargs["contents"]
+            captured_prompt["config"] = kwargs["config"]
             return SimpleNamespace(
                 text=(
                     '{"summary":"CPU pressure detected",'
@@ -168,13 +169,17 @@ def test_investigation_collects_context_and_saves_proposals(
                     '"recommendations":[{"title":"Inspect top processes",'
                     '"description":"Review CPU-heavy processes before action.",'
                     '"risk_level":"LOW"}]}'
-                )
+                ),
+                parsed=None,
             )
 
     monkeypatch.setattr(
         service.genai,
         "Client",
-        lambda **_: SimpleNamespace(models=FakeModels()),
+        lambda **kwargs: (
+            captured_prompt.update({"client_options": kwargs})
+            or SimpleNamespace(models=FakeModels())
+        ),
     )
 
     def fake_get(url, **kwargs):
@@ -240,7 +245,86 @@ def test_investigation_collects_context_and_saves_proposals(
     ]
     assert "hidden" not in captured_prompt["contents"]
     assert "private-token" not in captured_prompt["contents"]
+    assert (
+        captured_prompt["config"]["response_schema"]
+        is service.InvestigationDraft
+    )
+    assert captured_prompt["config"]["max_output_tokens"] == 1024
+    assert captured_prompt["config"]["thinking_config"] == {
+        "thinking_level": "LOW"
+    }
+    assert captured_prompt["client_options"]["http_options"] == {
+        "timeout": 30_000,
+        "retry_options": {"attempts": 1},
+    }
     assert result["recommendations"][0]["approval_status"] == "PENDING"
+
+
+def test_investigation_uses_parsed_gemini_response(monkeypatch):
+    import app.services.investigation_service as service
+
+    monkeypatch.setattr(service, "GEMINI_API_KEY", "test-key")
+    parsed_response = {
+        "summary": "CPU pressure detected",
+        "root_cause": "High process CPU usage",
+        "confidence": 80,
+        "evidence": ["Prometheus reports high CPU"],
+        "recommendations": [
+            {
+                "title": "Inspect top processes",
+                "description": "Review CPU-heavy processes before action.",
+                "risk_level": "LOW",
+            }
+        ],
+    }
+
+    class FakeModels:
+        def generate_content(self, **kwargs):
+            return SimpleNamespace(text=None, parsed=parsed_response)
+
+    monkeypatch.setattr(
+        service.genai,
+        "Client",
+        lambda **_: SimpleNamespace(models=FakeModels()),
+    )
+    state = {
+        "incident": {},
+        "metrics": {},
+        "logs": [],
+        "source_status": {},
+        "result": {},
+    }
+
+    assert service._diagnose(state) == {"result": parsed_response}
+
+
+def test_gemini_timeout_returns_actionable_error(monkeypatch):
+    import app.services.investigation_service as service
+
+    monkeypatch.setattr(service, "GEMINI_API_KEY", "test-key")
+
+    class FakeModels:
+        def generate_content(self, **kwargs):
+            raise service.httpx.ReadTimeout("request timed out")
+
+    monkeypatch.setattr(
+        service.genai,
+        "Client",
+        lambda **_: SimpleNamespace(models=FakeModels()),
+    )
+    state = {
+        "incident": {},
+        "metrics": {},
+        "logs": [],
+        "source_status": {},
+        "result": {},
+    }
+
+    with pytest.raises(
+        service.InvestigationProviderError,
+        match="timed out after 30 seconds",
+    ):
+        service._diagnose(state)
 
 
 def test_log_redaction_removes_common_credentials():
@@ -254,6 +338,57 @@ def test_log_redaction_removes_common_credentials():
     assert "private" not in result
     assert "abc.def" not in result
     assert "AKIA1234567890ABCDEF" not in result
+
+
+@pytest.mark.parametrize(
+    ("code", "status", "expected_detail"),
+    [
+        (504, "DEADLINE_EXCEEDED", "inference deadline expired"),
+        (429, "RESOURCE_EXHAUSTED", "quota or rate limit exceeded"),
+        (403, "PERMISSION_DENIED", "Verify the API key"),
+    ],
+)
+def test_gemini_api_failures_return_actionable_errors(
+    monkeypatch,
+    code,
+    status,
+    expected_detail,
+):
+    import app.services.investigation_service as service
+
+    monkeypatch.setattr(service, "GEMINI_API_KEY", "test-key")
+
+    class FakeModels:
+        def generate_content(self, **kwargs):
+            raise service.APIError(
+                code,
+                {
+                    "error": {
+                        "code": code,
+                        "status": status,
+                        "message": "provider details",
+                    }
+                },
+            )
+
+    monkeypatch.setattr(
+        service.genai,
+        "Client",
+        lambda **_: SimpleNamespace(models=FakeModels()),
+    )
+    state = {
+        "incident": {},
+        "metrics": {},
+        "logs": [],
+        "source_status": {},
+        "result": {},
+    }
+
+    with pytest.raises(
+        service.InvestigationProviderError,
+        match=expected_detail,
+    ):
+        service._diagnose(state)
 
 
 def test_approval_is_audited_and_does_not_execute(client):

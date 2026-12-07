@@ -6,7 +6,7 @@ import streamlit as st
 
 API_URL = os.getenv("CLOUDPILOT_API_URL", "http://localhost:8000").rstrip("/")
 APP_ENV = os.getenv("APP_ENV", "development").lower()
-TIMEOUT = httpx.Timeout(90.0, connect=5.0)
+TIMEOUT = httpx.Timeout(45.0, connect=5.0)
 
 st.set_page_config(
     page_title="CloudPilot AI",
@@ -248,7 +248,10 @@ with incidents_tab:
             type="primary",
             disabled=not consent,
         ):
-            with st.spinner("Collecting context and analyzing the incident..."):
+            with st.spinner(
+                "Collecting context and querying Gemini "
+                "(up to about 40 seconds)..."
+            ):
                 result = api_request(
                     f"/incidents/{selected_id}/investigate",
                     "POST",

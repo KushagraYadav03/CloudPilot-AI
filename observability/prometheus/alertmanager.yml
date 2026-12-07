@@ -1,0 +1,18 @@
+
+global:
+  resolve_timeout: 5m
+
+route:
+  receiver: cloudpilot-default
+  group_by:
+    - alertname
+    - service
+  group_wait: 15s
+  group_interval: 1m
+  repeat_interval: 4h
+
+receivers:
+  - name: cloudpilot-default
+    webhook_configs:
+      - url: http://backend:8000/alerts/alertmanager
+        send_resolved: true

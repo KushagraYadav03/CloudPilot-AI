@@ -2,7 +2,7 @@ import json
 import logging
 import re
 from datetime import datetime, timedelta, timezone
-from typing import TypedDict
+from typing import Literal, TypedDict
 
 import httpx
 from google import genai
@@ -28,6 +28,7 @@ from app.services.cloudwatch_service import collect_ec2_metrics
 from app.services.monitor import get_system_metrics
 
 logger = logging.getLogger(__name__)
+GEMINI_REQUEST_TIMEOUT_SECONDS = 30
 
 SECRET_VALUE_PATTERN = re.compile(
     r"""(?i)(["']?(?:password|passwd|token|secret|api[_-]?key|authorization|access[_-]?key)["']?\s*[:=]\s*["']?)[^,\s;"']+"""
@@ -39,7 +40,7 @@ AWS_KEY_PATTERN = re.compile(r"\b(?:AKIA|ASIA)[A-Z0-9]{16}\b")
 class RecommendationDraft(BaseModel):
     title: str = Field(min_length=3, max_length=200)
     description: str = Field(min_length=3)
-    risk_level: str = Field(pattern="^(LOW|MEDIUM|HIGH)$")
+    risk_level: Literal["LOW", "MEDIUM", "HIGH"]
 
 
 class InvestigationDraft(BaseModel):
@@ -159,6 +160,33 @@ def _collect_context(state: InvestigationState) -> dict:
     }
 
 
+def _gemini_api_error_message(error: APIError) -> str:
+    if error.code == 504 or error.status == "DEADLINE_EXCEEDED":
+        return (
+            "Gemini's inference deadline expired (HTTP 504). "
+            "Retry the investigation; the configured low-latency model "
+            "should reduce the chance of this timeout."
+        )
+    if error.code == 429 or error.status == "RESOURCE_EXHAUSTED":
+        return (
+            "Gemini quota or rate limit exceeded (HTTP 429). "
+            "Check the project's AI Studio usage and quota, then retry."
+        )
+    if error.code in {400, 401, 403}:
+        return (
+            f"Gemini rejected the request (HTTP {error.code}). "
+            "Verify the API key, AI Studio project access, and request settings."
+        )
+    if error.code == 404 or error.status == "NOT_FOUND":
+        return (
+            "The configured Gemini model or API endpoint was not found "
+            f"(HTTP {error.code}). Check GEMINI_MODEL."
+        )
+
+    status = f", {error.status}" if error.status else ""
+    return f"Gemini API request failed (HTTP {error.code}{status})."
+
+
 def _diagnose(state: InvestigationState) -> dict:
     if not GEMINI_API_KEY:
         raise InvestigationConfigurationError(
@@ -189,28 +217,71 @@ Available sources: {json.dumps(state["source_status"], ensure_ascii=True)}
 """.strip()
 
     try:
-        client = genai.Client(api_key=GEMINI_API_KEY)
+        client = genai.Client(
+            api_key=GEMINI_API_KEY,
+            http_options={
+                "timeout": GEMINI_REQUEST_TIMEOUT_SECONDS * 1000,
+                "retry_options": {"attempts": 1},
+            },
+        )
         response = client.models.generate_content(
             model=GEMINI_MODEL,
             contents=prompt,
-            config={"response_mime_type": "application/json"},
+            config={
+                "response_mime_type": "application/json",
+                "response_schema": InvestigationDraft,
+                "max_output_tokens": 1024,
+                "thinking_config": {"thinking_level": "LOW"},
+            },
         )
-        if not response.text:
+        if response.parsed is None and not response.text:
             raise InvestigationProviderError(
                 "Gemini returned an empty investigation response."
             )
-        result = InvestigationDraft.model_validate_json(response.text)
-    except (json.JSONDecodeError, ValidationError) as error:
+        result = (
+            InvestigationDraft.model_validate(response.parsed)
+            if response.parsed is not None
+            else InvestigationDraft.model_validate_json(response.text)
+        )
+    except ValidationError as error:
+        logger.warning(
+            "Gemini response failed investigation schema validation (%s errors)",
+            error.error_count(),
+        )
         raise InvestigationProviderError(
-            "Gemini returned an invalid investigation response."
+            "Gemini returned a response that did not match the required "
+            "investigation schema. Please retry."
         ) from error
-    except (APIError, httpx.HTTPError) as error:
+    except json.JSONDecodeError as error:
+        logger.warning("Gemini returned invalid JSON for the investigation.")
+        raise InvestigationProviderError(
+            "Gemini returned invalid JSON for the investigation. Please retry."
+        ) from error
+    except APIError as error:
         logger.error(
-            "Gemini investigation request failed (%s)",
+            "Gemini investigation request failed (HTTP %s, %s)",
+            error.code,
+            error.status or "unknown status",
+        )
+        raise InvestigationProviderError(
+            _gemini_api_error_message(error)
+        ) from error
+    except httpx.TimeoutException as error:
+        logger.warning(
+            "Gemini investigation request timed out after %s seconds",
+            GEMINI_REQUEST_TIMEOUT_SECONDS,
+        )
+        raise InvestigationProviderError(
+            "Gemini timed out after "
+            f"{GEMINI_REQUEST_TIMEOUT_SECONDS} seconds. Please retry."
+        ) from error
+    except httpx.HTTPError as error:
+        logger.error(
+            "Gemini investigation request failed due to a network error (%s)",
             type(error).__name__,
         )
         raise InvestigationProviderError(
-            "The Gemini investigation request failed."
+            "Could not connect to Gemini. Check network access and retry."
         ) from error
 
     return {"result": result.model_dump()}

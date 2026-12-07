@@ -22,7 +22,7 @@ MONITORING_INTERVAL_SECONDS = max(
     5, int(os.getenv("MONITORING_INTERVAL_SECONDS", "15"))
 )
 GEMINI_API_KEY = os.getenv("GEMINI_API_KEY", "")
-GEMINI_MODEL = os.getenv("GEMINI_MODEL", "gemini-2.5-flash")
+GEMINI_MODEL = os.getenv("GEMINI_MODEL", "gemini-3.5-flash-lite")
 AWS_REGION = os.getenv("AWS_REGION", os.getenv("AWS_DEFAULT_REGION", ""))
 AWS_EC2_INSTANCE_ID = os.getenv("AWS_EC2_INSTANCE_ID", "")
 CLOUDPILOT_DEPLOY_PATH = os.getenv(

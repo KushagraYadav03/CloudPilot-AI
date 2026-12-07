@@ -1,0 +1,154 @@
+
+groups:
+  - name: cloudpilot-infrastructure-alerts
+    interval: 15s
+    rules:
+      - alert: HighCPUUsage
+        expr: cloudpilot_cpu_usage_percent > 80
+        for: 1m
+        labels:
+          severity: warning
+          service: cloudpilot-ai
+        annotations:
+          summary: High CPU usage detected
+          description: CPU usage has remained above 80 percent for one minute.
+
+      - alert: HighMemoryUsage
+        expr: cloudpilot_memory_usage_percent > 85
+        for: 1m
+        labels:
+          severity: critical
+          service: cloudpilot-ai
+        annotations:
+          summary: High memory usage detected
+          description: Memory usage has remained above 85 percent for one minute.
+
+      - alert: HighDiskUsage
+        expr: cloudpilot_disk_usage_percent > 90
+        for: 1m
+        labels:
+          severity: critical
+          service: cloudpilot-ai
+        annotations:
+          summary: High disk usage detected
+          description: Disk usage has remained above 90 percent for one minute.
+
+      - alert: HighEC2CPUUsage
+        expr: cloudpilot_ec2_cpu_utilization_percent > 80
+        for: 2m
+        labels:
+          severity: warning
+          service: cloudpilot-ai
+        annotations:
+          summary: High EC2 CPU utilization detected
+          description: The configured EC2 instance has remained above 80 percent CPU utilization for two minutes.
+
+      - alert: EC2StatusCheckFailed
+        expr: cloudpilot_ec2_status_check_failed > 0
+        for: 1m
+        labels:
+          severity: critical
+          service: cloudpilot-ai
+        annotations:
+          summary: EC2 instance status check failed
+          description: AWS CloudWatch reports a failed EC2 instance status check.
+
+      - alert: CPUUsageAnomaly
+        expr: cloudpilot_cpu_usage_percent > 30 and cloudpilot_cpu_usage_percent > avg_over_time(cloudpilot_cpu_usage_percent[15m]) + 2 * stddev_over_time(cloudpilot_cpu_usage_percent[15m])
+        for: 2m
+        labels:
+          severity: warning
+          service: cloudpilot-ai
+        annotations:
+          summary: CPU usage deviated from its recent baseline
+          description: CPU usage is more than two standard deviations above its 15-minute baseline.
+
+      - alert: ApplicationHTTP5xxErrors
+        expr: sum(rate(cloudpilot_http_requests_total{status=~"5.."}[5m])) > 0
+        for: 1m
+        labels:
+          severity: critical
+          service: cloudpilot-ai
+        annotations:
+          summary: CloudPilot API is returning server errors
+          description: The API returned HTTP 5xx responses during the last five minutes.
+
+      - alert: SlowApplicationRequests
+        expr: histogram_quantile(0.95, sum by (le) (rate(cloudpilot_http_request_duration_seconds_bucket[5m]))) > 1
+        for: 2m
+        labels:
+          severity: warning
+          service: cloudpilot-ai
+        annotations:
+          summary: CloudPilot API request latency is high
+          description: The 95th percentile API request latency exceeded one second for two minutes.
+
+      - alert: CloudPilotMonitoringDown
+        expr: cloudpilot_monitoring_up == 0
+        for: 30s
+        labels:
+          severity: critical
+          service: cloudpilot-ai
+        annotations:
+          summary: CloudPilot monitoring is unhealthy
+          description: The monitoring collection process reported a failure.
+
+      - alert: CloudPilotTargetDown
+        expr: up{job="cloudpilot-api"} == 0
+        for: 30s
+        labels:
+          severity: critical
+          service: cloudpilot-ai
+        annotations:
+          summary: CloudPilot API metrics endpoint is unreachable
+          description: Prometheus cannot scrape the CloudPilot API metrics endpoint.
+
+      - alert: LocalHostHighCPU
+        expr: 100 * (1 - avg by (instance) (rate(node_cpu_seconds_total{mode="idle"}[5m]))) > 80
+        for: 2m
+        labels:
+          severity: warning
+          service: local-host
+        annotations:
+          summary: Local host CPU usage is high
+          description: Node Exporter reports host CPU usage above 80 percent for two minutes.
+
+      - alert: LocalHostHighMemory
+        expr: 100 * (1 - node_memory_MemAvailable_bytes / node_memory_MemTotal_bytes) > 85
+        for: 2m
+        labels:
+          severity: critical
+          service: local-host
+        annotations:
+          summary: Local host memory usage is high
+          description: Node Exporter reports host memory usage above 85 percent for two minutes.
+
+      - alert: LocalHostLowDiskSpace
+        expr: 100 * (1 - node_filesystem_avail_bytes{mountpoint="/",fstype!~"tmpfs|overlay|squashfs"} / node_filesystem_size_bytes{mountpoint="/",fstype!~"tmpfs|overlay|squashfs"}) > 90
+        for: 2m
+        labels:
+          severity: critical
+          service: local-host
+        annotations:
+          summary: Local host disk usage is high
+          description: Node Exporter reports root filesystem usage above 90 percent for two minutes.
+
+      - alert: LocalContainerHighMemory
+        expr: container_memory_working_set_bytes{id!="/"} > 1e+09
+        for: 2m
+        labels:
+          severity: warning
+          service: local-containers
+        annotations:
+          summary: A local container is using over 1 GB of memory
+          description: cAdvisor reports a container above the 1 GB working-set threshold for two minutes.
+
+      - alert: LocalMetricsExporterDown
+        expr: up{job=~"node-exporter|cadvisor"} == 0
+        for: 1m
+        labels:
+          severity: warning
+          service: local-observability
+        annotations:
+          summary: A local metrics exporter is unavailable
+          description: Prometheus cannot scrape Node Exporter or cAdvisor.
