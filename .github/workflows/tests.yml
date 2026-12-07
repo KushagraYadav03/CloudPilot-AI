@@ -17,13 +17,11 @@ jobs:
         with:
           python-version: "3.12"
           cache: pip
-          cache-dependency-path: |
-            backend/requirements.txt
-            frontend/requirements.txt
+          cache-dependency-path: backend/requirements.txt
 
       - name: Install dependencies
         working-directory: backend
-        run: python -m pip install -r requirements.txt -r ../frontend/requirements.txt
+        run: python -m pip install -r requirements.txt
 
       - name: Run backend tests
         working-directory: backend
