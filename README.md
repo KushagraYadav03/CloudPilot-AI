@@ -24,9 +24,9 @@ CloudPilot stores each monitoring cycle as a metric snapshot and calculates
 15-minute incident forecasts for CPU, memory, disk, and optional EC2 CPU.
 With fewer than 20 eligible snapshots, the API uses a conservative fallback
 scoring model. It then uses logistic regression as the small-data baseline,
-and upgrades to separate HistGradientBoosting classifiers after 60 eligible
-samples. The Streamlit Overview tab displays the highest-risk forecast and
-per-signal risk bars.
+and upgrades to HistGradientBoosting only when the chronological training
+portion contains at least 60 samples. The Streamlit Overview tab displays the
+highest-risk forecast and per-signal risk bars.
 
 The model lifecycle also includes:
 
@@ -62,6 +62,9 @@ Additional ML lifecycle:
 
 Predictions are shadow mode only: they are visible for operator review and are
 never used to create incidents or execute remediation automatically.
+
+The benchmark endpoints and data are reproducible but are not substitutes for
+real incident-labelled production validation.
 
 ## Local demo with Docker Compose
 
@@ -164,24 +167,30 @@ incidents and visible in the dashboard.
 
 ## Run without Docker
 
-Install backend and frontend requirements in separate environments:
+Install backend requirements:
 
 ```powershell
 cd backend
 python -m pip install -r requirements.txt
 $env:DATABASE_URL = "sqlite:///./cloudpilot.db"
-$env:MONITORING_ENABLED = "false"
-uvicorn app.main:app --reload
+$env:MONITORING_ENABLED = "true"
+python -m uvicorn app.main:app --reload --host 127.0.0.1 --port 8001
 ```
 
-In another terminal:
+In another terminal, install frontend dependencies and start Streamlit:
 
 ```powershell
-cd backend
-python -m pip install -r ..\frontend\requirements.txt
-$env:CLOUDPILOT_API_URL = "http://localhost:8000"
-streamlit run ..\frontend\streamlit_app.py
+cd C:\Users\kusha\Desktop\CloudPilot-AI
+python -m pip install -r frontend\requirements.txt
+$env:CLOUDPILOT_API_URL = "http://127.0.0.1:8001"
+python -m streamlit run frontend\streamlit_app.py --server.address 127.0.0.1 --server.port 8502
 ```
+
+Open:
+
+- Frontend: `http://127.0.0.1:8502`
+- Backend API docs: `http://127.0.0.1:8001/docs`
+- Health: `http://127.0.0.1:8001/health`
 
 Configure `GEMINI_API_KEY` in the environment or repository-root `.env` for AI
 investigation. `DATABASE_URL` accepts a SQLAlchemy URL; SQLite is the local
@@ -192,6 +201,15 @@ default.
 - `GET /health` checks API and database readiness.
 - `GET /monitoring/metrics` collects local and optional EC2 metrics and detects
   threshold incidents.
+- `GET /monitoring/predictions` returns the 15-minute forecast, drift signals,
+  evaluation metadata, and prediction-outcome monitoring.
+- `POST /monitoring/predictions/retrain` trains/evaluates available targets and
+  writes versioned model artifacts.
+- `GET /monitoring/predictions/evaluation` returns saved evaluation metadata.
+- `GET /monitoring/predictions/benchmark` compares supported classifiers with
+  chronological validation.
+- `POST /monitoring/predictions/outcomes/resolve` resolves predictions once
+  their horizon has elapsed and matching incidents can be checked.
 - `GET /metrics` exposes Prometheus application and infrastructure metrics.
 - `/incidents/` lists incidents; incident routes support status transitions,
   severity updates, statistics, and audit history.
