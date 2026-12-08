@@ -14,13 +14,21 @@ os.environ["MONITORING_ENABLED"] = "false"
 os.environ["GEMINI_API_KEY"] = ""
 os.environ["APP_ENV"] = "development"
 os.environ["CLOUDPILOT_API_TOKEN"] = ""
+os.environ["PREDICTION_MODEL_DIR"] = str(
+    Path(tempfile.gettempdir()) / f"cloudpilot-models-{uuid.uuid4().hex}"
+)
 
 import pytest
 from fastapi.testclient import TestClient
 
 from app.core.database import Base, SessionLocal, engine
 from app.main import app
-from app.models import Incident, IncidentInvestigation, RemediationRecommendation
+from app.models import (
+    Incident,
+    IncidentInvestigation,
+    PredictionOutcome,
+    RemediationRecommendation,
+)
 
 
 @pytest.fixture
@@ -72,6 +80,73 @@ def test_monitoring_saves_threshold_incident_once(client, monkeypatch):
     assert second.json()["saved_incident_count"] == 1
     history = client.get("/incidents/").json()
     assert history["total_incidents"] == 1
+
+
+def test_monitoring_exposes_ml_prediction(client, monkeypatch):
+    metrics = {
+        "timestamp": "2026-12-07T00:00:00+00:00",
+        "cpu_usage_percent": 75,
+        "memory_usage_percent": 82,
+        "memory_total_gb": 16,
+        "disk_usage_percent": 55,
+        "status": "healthy",
+    }
+    monkeypatch.setattr(
+        "app.services.monitoring_service.get_system_metrics",
+        lambda: metrics,
+    )
+
+    monitoring = client.get("/monitoring/metrics")
+    prediction_response = client.get("/monitoring/predictions")
+
+    assert monitoring.status_code == 200
+    assert monitoring.json()["predictions"]["available"] is True
+    assert prediction_response.status_code == 200
+    predictions = prediction_response.json()
+    assert predictions["horizon_minutes"] == 15
+    assert predictions["model_status"] in {"fallback", "trained"}
+    assert predictions["predictions"]
+    assert {"probability", "risk_level", "explanation"} <= set(
+        predictions["predictions"][0].keys()
+    )
+    assert "drift" in predictions
+    assert "evaluations" in predictions
+    assert "prediction_monitoring" in predictions
+    db = SessionLocal()
+    assert db.query(PredictionOutcome).count() == 4
+    db.close()
+
+
+def test_prediction_retraining_reports_insufficient_data(client):
+    retrain = client.post("/monitoring/predictions/retrain")
+
+    assert retrain.status_code == 200
+    evaluations = retrain.json()["evaluations"]
+    assert evaluations
+    assert all(
+        item["status"] in {
+            "insufficient_data",
+            "insufficient_class_diversity",
+            "trained",
+        }
+        for item in evaluations
+    )
+
+
+def test_prediction_benchmark_endpoint_reports_model_comparison(client):
+    benchmark = client.get("/monitoring/predictions/benchmark")
+
+    assert benchmark.status_code == 200
+    results = benchmark.json()
+    assert results
+    assert all(
+        item["status"] in {
+            "insufficient_data",
+            "insufficient_class_diversity",
+            "trained",
+        }
+        for item in results.values()
+    )
 
 
 def test_incident_acknowledgement_is_audited(client):

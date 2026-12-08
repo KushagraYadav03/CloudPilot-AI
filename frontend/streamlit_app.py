@@ -166,6 +166,57 @@ with overview_tab:
 
     live_metrics()
 
+    predictions = api_request("/monitoring/predictions")
+    if predictions and predictions["available"]:
+        st.subheader(
+            f"ML incident forecast · next {predictions['horizon_minutes']} minutes"
+        )
+        model_status = predictions["model_status"]
+        st.caption(
+            f"Model status: {'trained on metric history' if model_status == 'trained' else 'safe fallback until enough history is collected'} "
+            f"· {predictions['snapshot_count']} snapshots"
+        )
+        top = predictions["predictions"][0]
+        risk_cols = st.columns([1, 2])
+        risk_cols[0].metric(
+            top["incident_type"].replace("_", " ").title(),
+            f"{top['probability']:.1f}%",
+            top["risk_level"],
+        )
+        risk_cols[1].write(top["explanation"])
+        for item in predictions["predictions"][1:]:
+            st.progress(
+                item["probability"] / 100,
+                text=(
+                    f"{item['incident_type'].replace('_', ' ').title()} "
+                    f"· {item['probability']:.1f}% · {item['risk_level']}"
+                ),
+            )
+        with st.expander("ML evaluation, drift, and model lineage"):
+            st.caption(
+                "Labels are currently rule-derived threshold outcomes. "
+                "Backtesting becomes representative only after enough observed incidents exist."
+            )
+            st.json(predictions.get("drift", {}))
+            st.json(predictions.get("evaluations", {}))
+            st.json(predictions.get("prediction_monitoring", {}))
+            st.json(top.get("local_feature_contributions", []))
+            st.json(top.get("shap_feature_contributions", []))
+            if st.button("Compare ML models"):
+                benchmark = api_request(
+                    "/monitoring/predictions/benchmark"
+                )
+                if benchmark:
+                    st.json(benchmark)
+            if st.button("Retrain model artifacts now"):
+                retrained = api_request("/monitoring/predictions/retrain", "POST")
+                if retrained:
+                    st.success("Retraining complete or reported insufficient data.")
+                    st.json(retrained)
+    elif predictions:
+        st.subheader("ML incident forecast")
+        st.info(predictions["message"])
+
     statistics = api_request("/incidents/statistics")
     if statistics:
         st.subheader("Incident summary")

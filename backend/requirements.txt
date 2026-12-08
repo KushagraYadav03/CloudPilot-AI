@@ -24,3 +24,8 @@ google-genai
 langgraph
 psycopg[binary]
 boto3
+scikit-learn
+joblib
+xgboost
+optuna
+shap

@@ -21,6 +21,16 @@ MONITORING_ENABLED = os.getenv("MONITORING_ENABLED", "true").lower() == "true"
 MONITORING_INTERVAL_SECONDS = max(
     5, int(os.getenv("MONITORING_INTERVAL_SECONDS", "15"))
 )
+PREDICTION_HORIZON_SECONDS = max(
+    300, int(os.getenv("PREDICTION_HORIZON_SECONDS", "900"))
+)
+PREDICTION_MODEL_DIR = os.getenv(
+    "PREDICTION_MODEL_DIR",
+    str(BACKEND_DIR / "models"),
+)
+MODEL_RETRAIN_INTERVAL_MINUTES = max(
+    60, int(os.getenv("MODEL_RETRAIN_INTERVAL_MINUTES", "360"))
+)
 GEMINI_API_KEY = os.getenv("GEMINI_API_KEY", "")
 GEMINI_MODEL = os.getenv("GEMINI_MODEL", "gemini-3.5-flash-lite")
 AWS_REGION = os.getenv("AWS_REGION", os.getenv("AWS_DEFAULT_REGION", ""))

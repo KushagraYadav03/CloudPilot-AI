@@ -8,6 +8,7 @@ from sqlalchemy import (
     DateTime,
     Text,
     ForeignKey,
+    Float,
     Index,
 )
 
@@ -89,6 +90,40 @@ class IncidentAudit(Base):
             "created_at"
         ),
     )
+
+
+class MetricSnapshot(Base):
+    __tablename__ = "metric_snapshots"
+
+    id = Column(Integer, primary_key=True, index=True)
+    timestamp = Column(DateTime, nullable=False, index=True)
+    cpu_usage_percent = Column(Float, nullable=False)
+    memory_usage_percent = Column(Float, nullable=False)
+    disk_usage_percent = Column(Float, nullable=False)
+    ec2_cpu_usage_percent = Column(Float, nullable=True)
+    ec2_status_check_failed = Column(Integer, nullable=True)
+
+
+class PredictionOutcome(Base):
+    __tablename__ = "prediction_outcomes"
+
+    id = Column(Integer, primary_key=True, index=True)
+    snapshot_id = Column(
+        Integer,
+        ForeignKey("metric_snapshots.id", ondelete="CASCADE"),
+        nullable=False,
+        index=True,
+    )
+    target = Column(String(100), nullable=False, index=True)
+    model_name = Column(String(100), nullable=False)
+    model_version = Column(String(100), nullable=False)
+    predicted_probability = Column(Float, nullable=False)
+    predicted_at = Column(DateTime, nullable=False, index=True)
+    horizon_at = Column(DateTime, nullable=False)
+    challenger_probability = Column(Float, nullable=True)
+    challenger_model_name = Column(String(100), nullable=True)
+    outcome_label = Column(Integer, nullable=True)
+    outcome_recorded_at = Column(DateTime, nullable=True)
 
 
 class IncidentInvestigation(Base):

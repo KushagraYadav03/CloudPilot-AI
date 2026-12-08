@@ -18,6 +18,51 @@ instance through Systems Manager. For a local-only demo, an operator can run
 the fixed host-side restart helper after approving an incident. No arbitrary
 AI-generated command is executed.
 
+## Predictive incident ML
+
+CloudPilot stores each monitoring cycle as a metric snapshot and calculates
+15-minute incident forecasts for CPU, memory, disk, and optional EC2 CPU.
+With fewer than 20 eligible snapshots, the API uses a conservative fallback
+scoring model. It then uses logistic regression as the small-data baseline,
+and upgrades to separate HistGradientBoosting classifiers after 60 eligible
+samples. The Streamlit Overview tab displays the highest-risk forecast and
+per-signal risk bars.
+
+The model lifecycle also includes:
+
+- chronological 80/20 backtesting for each incident target
+- precision, recall, F1, accuracy, ROC-AUC, PR-AUC, Brier score, and
+  confusion-matrix evaluation
+- versioned `joblib` model artifacts with JSON lineage metadata
+- 360-minute scheduled retraining, configurable via
+  `MODEL_RETRAIN_INTERVAL_MINUTES`
+- operator-triggered retraining from Streamlit and
+  `POST /monitoring/predictions/retrain`
+- z-score drift signals and normalized feature-importance output
+
+Rule-derived threshold labels are not claimed as real incident outcomes.
+Representative validation becomes production-grade with observed incidents
+and future-confirmed labels.
+
+Additional ML lifecycle:
+
+- Sigmoid probability calibration where the holdout is large enough
+- Optuna hyperparameter search with expanding time-series cross-validation
+- SHAP explanations where the installed estimator supports them
+- Random Forest, HistGradientBoosting, Logistic Regression, and optional
+  XGBoost chronological benchmarks
+- Local and model-based feature-contribution display for predictions
+- Recorded prediction/actual-outcome monitoring dataset
+- Automatic resolution against future incidents
+- Reproducible benchmark data generator:
+
+  ```powershell
+  python .\scripts\generate_ml_benchmark_data.py
+  ```
+
+Predictions are shadow mode only: they are visible for operator review and are
+never used to create incidents or execute remediation automatically.
+
 ## Local demo with Docker Compose
 
 1. Copy `.env.example` to `.env`. Set unique URL-safe values for

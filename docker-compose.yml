@@ -37,10 +37,13 @@ services:
       LOG_LEVEL: ${LOG_LEVEL:-INFO}
       MONITORING_ENABLED: "true"
       MONITORING_INTERVAL_SECONDS: "15"
+      PREDICTION_MODEL_DIR: "/app/models"
+      MODEL_RETRAIN_INTERVAL_MINUTES: "360"
     ports:
       - "127.0.0.1:${CLOUDPILOT_API_HOST_PORT:-8001}:8000"
     volumes:
       - ./backend/logs:/app/logs
+      - prediction-models:/app/models
     depends_on:
       db:
         condition: service_healthy
@@ -72,3 +75,4 @@ services:
 
 volumes:
   postgres-data:
+  prediction-models:
